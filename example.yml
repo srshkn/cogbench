@@ -1,0 +1,52 @@
+# -------------------------------------------------------------------------
+# Setting config
+
+schema_version: "0.0"
+
+# -------------------------------------------------------------------------
+# Setting models
+
+providers:
+  - name: ollama
+    # base_url: http://localhost:11434
+    models:
+      - name: qwen3:0.6b
+        config:
+          temperature: 0.2
+          seed: 42
+          num_predict: 2048
+
+# -------------------------------------------------------------------------
+# Setting experiment
+
+experiments:
+  - name: "bat_and_ball"
+    repeat: 2
+
+    modes: ["direct", "cot"] # Options: ["direct", "cot"]
+
+    # Setting tasks
+
+    tasks:
+      - questions:
+          - template: >-
+              {{expensive_item}} и {{cheap_item}} вместе стоят {{total_cents}} центов.
+              {{expensive_item}} стоит на {{difference_cents}} центов дороже, чем {{cheap_item}}.
+              Сколько центов стоит {{cheap_item}}?
+
+          - template: >-
+              За два предмета заплатили {{total_cents}} центов.
+              Предмет «{{expensive_item}}» дороже предмета
+              «{{cheap_item}}» на {{difference_cents}} центов.
+              Определи стоимость более дешевого предмета.
+
+        vars:
+          - expensive_item: бита
+            cheap_item: мяч
+            total_cents: 110
+            difference_cents: 100
+
+          - expensive_item: ручка
+            cheap_item: карандаш
+            total_cents: 150
+            difference_cents: 100

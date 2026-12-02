@@ -1,0 +1,15 @@
+DROP TABLE IF EXISTS providers;
+
+DROP TABLE IF EXISTS model_families;
+
+DROP TABLE IF EXISTS models;
+
+DROP TABLE IF EXISTS experiments;
+
+DROP TABLE IF EXISTS experiment_models;
+
+DROP TABLE IF EXISTS tasks;
+
+DROP TABLE IF EXISTS jobs;
+
+DROP TABLE IF EXISTS job_results;
