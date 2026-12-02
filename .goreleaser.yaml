@@ -1,0 +1,41 @@
+version: 2
+
+project_name: cog
+
+builds:
+  - id: cog
+    main: ./cmd/cog
+    binary: cog
+
+    env:
+      - CGO_ENABLED=0
+
+    goos:
+      - windows
+      - linux
+      - darwin
+
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  - id: cog
+    formats:
+      - tar.gz
+
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+
+nfpms:
+  - package_name: cog
+    ids:
+      - cog
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/bin
+    description: "CogBench CLI"
+    license: MIT
