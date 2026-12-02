@@ -18,11 +18,14 @@ if ($tag -notmatch '^v([0-9][0-9A-Za-z.+_-]*)$') {
 
 $version = $Matches[1]
 
-# Detect CPU architecture
-$cpu = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+# Detect the native Windows architecture, including from 32-bit PowerShell.
+$cpu = $env:PROCESSOR_ARCHITEW6432
+if ([string]::IsNullOrWhiteSpace($cpu)) {
+    $cpu = $env:PROCESSOR_ARCHITECTURE
+}
 
 $arch = switch ($cpu) {
-    "X64"   { "amd64" }
+    "AMD64" { "amd64" }
     "Arm64" { "arm64" }
     default { throw "Unsupported CPU: $cpu" }
 }
@@ -107,12 +110,12 @@ try {
     $staged = $null
 
     # Add directory to user PATH
-    $userPath = [Environment]::GetEnvironmentVariable(
+    $userPath = [string][Environment]::GetEnvironmentVariable(
         "Path", "User"
     )
 
     $entries = @($userPath -split ";" |
-        Where-Object { $_ -ne "" })
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
 
     $exists = @($entries | Where-Object {
         $_.TrimEnd('\') -ieq $binDir.TrimEnd('\')
@@ -127,7 +130,8 @@ try {
     }
 
     # Update current PowerShell session
-    $sessionEntries = @($env:Path -split ";")
+    $sessionEntries = @(([string]$env:Path) -split ";" |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if (@($sessionEntries | Where-Object {
         $_.TrimEnd('\') -ieq $binDir.TrimEnd('\')
     }).Count -eq 0) {
