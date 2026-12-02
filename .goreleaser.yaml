@@ -21,6 +21,7 @@ builds:
 
 archives:
   - id: cog
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     formats:
       - tar.gz
 
@@ -28,6 +29,10 @@ archives:
       - goos: windows
         formats:
           - zip
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
 
 nfpms:
   - package_name: cog
