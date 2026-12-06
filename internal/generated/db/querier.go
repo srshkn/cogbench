@@ -29,6 +29,7 @@ type Querier interface {
 	GetProviderID(ctx context.Context, name string) (int64, error)
 	InterruptExperiment(ctx context.Context, experimentID int64) (int64, error)
 	InterruptJob(ctx context.Context, arg InterruptJobParams) (int64, error)
+	ListExperimentExport(ctx context.Context) ([]ListExperimentExportRow, error)
 	RecoverJobs(ctx context.Context, experimentID int64) (int64, error)
 	RetryFailedJobs(ctx context.Context, arg RetryFailedJobsParams) (int64, error)
 	StartExperiment(ctx context.Context, experimentID int64) (int64, error)

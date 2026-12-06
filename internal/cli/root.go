@@ -47,6 +47,7 @@ func Execute(
 
 	rootCmd.AddCommand(newRunCmd())
 	rootCmd.AddCommand(newEvalCmd(evlSVC))
+	rootCmd.AddCommand(newExportCmd(db))
 
 	return rootCmd.ExecuteContext(ctx)
 }
