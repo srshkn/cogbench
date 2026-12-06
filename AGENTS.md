@@ -41,3 +41,5 @@ Code is the source of truth; `docs/CONFIGURATION.md` is partly outdated. Verify 
 - Prompt variable values containing `{{` can trigger a syntax error. Job recovery and retry queries exist but are not wired into the service; quality and token metrics are not populated.
 
 Update these caveats and relevant documentation when their behavior changes; they are not requests to fix unrelated issues.
+
+Monitoring events for `eval` are written as JSONL via `internal/monitoring`; logging failures stop execution. Do not include prompt, system instruction, response text, or raw provider errors in these events. The log location and event fields are documented in README.

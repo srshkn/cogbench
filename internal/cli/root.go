@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"cogbench/internal/monitoring"
 	"context"
 	"fmt"
+	"io"
 
 	"github.com/spf13/cobra"
 
@@ -38,7 +40,7 @@ func Execute(
 
 	prmptHalper := prompt.NewHelper()
 
-	evlSVC, err := services.NewEval(db, client, prmptHalper, worker)
+	evlSVC, err := services.NewEval(db, client, prmptHalper, worker, func() (io.WriteCloser, error) { return monitoring.Open() })
 	if err != nil {
 		return fmt.Errorf("initialize eval service: %w", err)
 	}

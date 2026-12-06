@@ -40,11 +40,24 @@ func (c *ollama) BaseURL() string {
 	return c.baseURL
 }
 
+type Result struct {
+	Response           string `json:"response"`
+	Error              string `json:"error"`
+	InputTokens        *int64 `json:"prompt_eval_count"`
+	OutputTokens       *int64 `json:"eval_count"`
+	TotalDuration      *int64 `json:"total_duration"`
+	LoadDuration       *int64 `json:"load_duration"`
+	PromptEvalDuration *int64 `json:"prompt_eval_duration"`
+	EvalDuration       *int64 `json:"eval_duration"`
+	StatusCode         int    `json:"-"`
+}
+
 func (c *ollama) Request(
 	ctx context.Context,
 	model, prompt string,
 	options config.OllamaConfig,
-) (string, error) {
+) (Result, error) {
+	var result Result
 	payload := struct {
 		Model     string         `json:"model"`
 		Prompt    string         `json:"prompt"`
@@ -70,30 +83,27 @@ func (c *ollama) Request(
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return "", err
+		return result, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		c.baseURL+"/api/generate", bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return result, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", err
+		return result, err
 	}
 	defer resp.Body.Close()
-	var result struct {
-		Response string `json:"response"`
-		Error    string `json:"error"`
-	}
+	result.StatusCode = resp.StatusCode
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", err
+		return result, err
 	}
 	if resp.StatusCode != http.StatusOK || result.Error != "" {
-		return "", fmt.Errorf("ollama (%d): %s", resp.StatusCode, result.Error)
+		return result, fmt.Errorf("ollama (%d): %s", resp.StatusCode, result.Error)
 	}
-	return result.Response, nil
+	return result, nil
 }
 
 func (o *ollama) ListModels(

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -73,7 +74,7 @@ func TestEvalSendsSavedModelConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := ollama.NewClient(&server.URL)
-	svc, err := NewEval(repo, client, prompt.NewHelper(), worker)
+	svc, err := NewEval(repo, client, prompt.NewHelper(), worker, func() (io.WriteCloser, error) { return os.Create(filepath.Join(t.TempDir(), "events.jsonl")) })
 	if err != nil {
 		t.Fatal(err)
 	}
