@@ -23,13 +23,13 @@ irm https://raw.githubusercontent.com/srshkn/cogbench/main/scripts/install.ps1 |
 
 ```sh
 sh scripts/uninstall.sh
-# Также удалить данные приложения, включая базу результатов:
+# Также удалить данные приложения, включая базу результатов и логи:
 sh scripts/uninstall.sh --purge
 ```
 
 ```powershell
 .\scripts\uninstall.ps1
-# Также удалить данные приложения, включая базу результатов:
+# Также удалить данные приложения, включая базу результатов и логи:
 .\scripts\uninstall.ps1 -Purge
 ```
 
