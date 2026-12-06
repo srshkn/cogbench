@@ -8,13 +8,18 @@ schema_version: "0.0"
 
 providers:
   - name: ollama
-    # base_url: http://localhost:11434
+    # url: http://localhost:11434 # eval пока использует адрес по умолчанию
     models:
       - name: qwen3:0.6b
         config:
           temperature: 0.2
           seed: 42
           num_predict: 2048
+          num_ctx: 4096
+          system: "Отвечай на языке вопроса."
+          # format: json # включите для строгого JSON
+          # think: false # либо поддерживаемый моделью строковый уровень
+          keep_alive: "5m"
 
 # -------------------------------------------------------------------------
 # Setting experiment

@@ -1,11 +1,14 @@
 package services
 
 import (
+	"cogbench/internal/monitoring"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +30,7 @@ type repository interface {
 type provider interface {
 	BaseURL() string
 	ListModels(ctx context.Context) ([]ollama.Model, error)
-	Request(ctx context.Context, model, prompt string, options map[string]any) (string, error)
+	Request(ctx context.Context, model, prompt string, options config.OllamaConfig) (ollama.Result, error)
 }
 
 type promptHelper interface {
@@ -47,6 +50,7 @@ type service struct {
 	client       provider
 	repo         repository
 	worker       workers
+	openLog      func() (io.WriteCloser, error)
 }
 
 func NewEval(
@@ -54,12 +58,14 @@ func NewEval(
 	client provider,
 	ph promptHelper,
 	workers workers,
+	openLog func() (io.WriteCloser, error),
 ) (*service, error) {
 	return &service{
 		promptHelper: ph,
 		client:       client,
 		repo:         repo,
 		worker:       workers,
+		openLog:      openLog,
 	}, nil
 }
 
@@ -69,6 +75,12 @@ func (s *service) StartEval(
 	onResult func(Result) error,
 ) (int, error) {
 
+	logFile, err := s.openLog()
+	if err != nil {
+		return 0, fmt.Errorf("initialize monitoring: %w", err)
+	}
+	defer logFile.Close()
+	logger := monitoring.New(logFile)
 	cfg, err := config.New(configPath)
 	if err != nil {
 		return 0, fmt.Errorf("load eval config: %w", err)
@@ -106,7 +118,7 @@ func (s *service) StartEval(
 
 	for _, id := range ids {
 
-		if err := s.runExperiment(ctx, id, onSaved); err != nil {
+		if err := s.runExperiment(ctx, id, onSaved, logger); err != nil {
 			return total, err
 		}
 	}
@@ -118,6 +130,7 @@ func (s *service) runExperiment(
 	ctx context.Context,
 	id int64,
 	onResult func(db.GetJobExecutionDataRow, string) error,
+	logger *monitoring.Logger,
 ) (err error) {
 	rows, err := s.repo.StartExperiment(ctx, id)
 	if err != nil {
@@ -141,7 +154,7 @@ func (s *service) runExperiment(
 	if err := s.worker.Run(
 		ctx,
 		func(ctx context.Context) error {
-			return s.work(ctx, id, onResult)
+			return s.work(ctx, id, onResult, logger)
 		},
 	); err != nil {
 		return err
@@ -168,22 +181,61 @@ func (s *service) runExperiment(
 	return nil
 }
 
-func (s *service) execute(ctx context.Context, data db.GetJobExecutionDataRow) (string, error) {
+func (s *service) execute(ctx context.Context, data db.GetJobExecutionDataRow, logger *monitoring.Logger) (string, error, error) {
 	if data.ProviderName != "ollama" {
-		return "", fmt.Errorf("unsupported provider: %q", data.ProviderName)
+		return "", fmt.Errorf("unsupported provider: %q", data.ProviderName), nil
 	}
-
-	var options map[string]any
+	var options config.OllamaConfig
 	if err := json.Unmarshal([]byte(data.ModelConfig), &options); err != nil {
-		return "", fmt.Errorf("decode model options: %w", err)
+		return "", fmt.Errorf("decode model options: %w", err), nil
 	}
-
-	return s.client.Request(
-		ctx,
-		data.ModelName,
-		data.Question,
-		options,
-	)
+	safeOptions := options
+	safeOptions.System = nil
+	event := map[string]any{"event": "inference.started", "experiment_id": data.ExperimentID, "job_id": data.JobID, "attempt": data.AttemptCount, "model": data.ModelName, "config": safeOptions}
+	if err := logger.Write(event); err != nil {
+		return "", nil, err
+	}
+	started := time.Now()
+	result, requestErr := s.client.Request(ctx, data.ModelName, data.Question, options)
+	event = map[string]any{"event": "inference.completed", "experiment_id": data.ExperimentID, "job_id": data.JobID, "attempt": data.AttemptCount, "model": data.ModelName, "duration_ms": time.Since(started).Milliseconds()}
+	if result.StatusCode != 0 {
+		event["http_status"] = result.StatusCode
+	}
+	if requestErr != nil {
+		event["event"] = "inference.failed"
+		category := "response"
+		var netErr net.Error
+		if errors.Is(requestErr, context.Canceled) {
+			category = "cancelled"
+		} else if errors.Is(requestErr, context.DeadlineExceeded) {
+			category = "timeout"
+		} else if errors.As(requestErr, &netErr) {
+			category = "network"
+		}
+		event["error_category"] = category
+	}
+	if result.InputTokens != nil {
+		event["input_tokens"] = *result.InputTokens
+	}
+	if result.OutputTokens != nil {
+		event["output_tokens"] = *result.OutputTokens
+	}
+	if result.TotalDuration != nil {
+		event["total_duration_ns"] = *result.TotalDuration
+	}
+	if result.LoadDuration != nil {
+		event["load_duration_ns"] = *result.LoadDuration
+	}
+	if result.PromptEvalDuration != nil {
+		event["prompt_eval_duration_ns"] = *result.PromptEvalDuration
+	}
+	if result.EvalDuration != nil {
+		event["eval_duration_ns"] = *result.EvalDuration
+	}
+	if err := logger.Write(event); err != nil {
+		return "", requestErr, err
+	}
+	return result.Response, requestErr, nil
 }
 
 // checkModels validates every configured model before the first inference request.
@@ -305,7 +357,7 @@ func (s *service) createExperiments(
 						return err
 					}
 
-					options, err := json.Marshal(model.Config)
+					options, err := json.Marshal(model.Options)
 					if err != nil {
 						return err
 					}
@@ -349,6 +401,7 @@ func (s *service) work(
 	ctx context.Context,
 	experimentID int64,
 	onResult func(db.GetJobExecutionDataRow, string) error,
+	logger *monitoring.Logger,
 ) error {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -364,7 +417,7 @@ func (s *service) work(
 			return fmt.Errorf("claim job: %w", err)
 		}
 
-		if err := s.runJob(ctx, job, onResult); err != nil {
+		if err := s.runJob(ctx, job, onResult, logger); err != nil {
 			return err
 		}
 	}
@@ -374,6 +427,7 @@ func (s *service) runJob(
 	ctx context.Context,
 	job db.Job,
 	onResult func(db.GetJobExecutionDataRow, string) error,
+	logger *monitoring.Logger,
 ) (err error) {
 	// A cancelled context cannot be used to release a claimed job. Also release it
 	// after storage failures so it can be recovered instead of remaining running.
@@ -399,7 +453,11 @@ func (s *service) runJob(
 
 	var response string
 	if executionErr == nil {
-		response, executionErr = s.execute(ctx, data)
+		var logErr error
+		response, executionErr, logErr = s.execute(ctx, data, logger)
+		if logErr != nil {
+			return fmt.Errorf("monitor inference: %w", logErr)
+		}
 	}
 
 	if executionErr != nil {

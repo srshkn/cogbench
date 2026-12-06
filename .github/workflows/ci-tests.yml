@@ -1,0 +1,52 @@
+name: Test
+
+on:
+  push:
+    branches-ignore:
+      - main
+    paths:
+      - cmd/**
+      - internal/**
+      - go.mod
+      - go.sum
+      - .github/workflows/ci-tests.yml
+
+  pull_request:
+    branches: [main, dev]
+
+jobs:
+  checks-go:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting
+        shell: bash
+        run: |
+          files="$(gofmt -l .)"
+
+          if [[ -n "$files" ]]; then
+            echo "These files are not formatted:"
+            echo "$files"
+            exit 1
+          fi
+
+      - name: Vet
+        run: |
+          go vet ./...
+
+      - name: Test
+        run: |
+          go test ./...
+
+      - name: Build
+        run: |
+          go build ./...

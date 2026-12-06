@@ -13,7 +13,11 @@ type OllamaConfig struct {
 	Temperature *float64 `yaml:"temperature" json:"temperature,omitempty"`
 	Seed        *int64   `yaml:"seed" json:"seed,omitempty"`
 	NumPredict  *int     `yaml:"num_predict" json:"num_predict,omitempty"`
-	Stream      *bool
+	NumCtx      *int     `yaml:"num_ctx" json:"num_ctx,omitempty"`
+	System      *string  `yaml:"system" json:"system,omitempty"`
+	Format      *string  `yaml:"format" json:"format,omitempty"`
+	Think       any      `yaml:"think" json:"think,omitempty"`
+	KeepAlive   *string  `yaml:"keep_alive" json:"keep_alive,omitempty"`
 }
 
 // Model описывает модель и её настройки у выбранного провайдера.
@@ -129,12 +133,34 @@ func parseModelConfig(providerName string, m Model) (any, error) {
 			providerName, m.Name,
 		)
 	}
+	allowed := map[string][]string{
+		"temperature": {"!!int", "!!float"}, "seed": {"!!int"},
+		"num_predict": {"!!int"}, "num_ctx": {"!!int"},
+		"system": {"!!str"}, "format": {"!!str"}, "think": {"!!bool", "!!str"}, "keep_alive": {"!!str"},
+	}
+	for i := 0; i < len(m.Config.Content); i += 2 {
+		key, value := m.Config.Content[i], m.Config.Content[i+1]
+		tags, ok := allowed[key.Value]
+		if !ok {
+			return nil, fmt.Errorf("provider %q, model %q: unknown config field %q", providerName, m.Name, key.Value)
+		}
+		valid := false
+		for _, tag := range tags {
+			valid = valid || value.Tag == tag
+		}
+		if !valid {
+			return nil, fmt.Errorf("provider %q, model %q: invalid type for config field %q", providerName, m.Name, key.Value)
+		}
+	}
 
 	if err := m.Config.Decode(target); err != nil {
 		return nil, fmt.Errorf(
 			"provider %q, model %q: decode config: %w",
 			providerName, m.Name, err,
 		)
+	}
+	if cfg := target.(*OllamaConfig); cfg.Format != nil && *cfg.Format != "json" {
+		return nil, fmt.Errorf("provider %q, model %q: format must be json", providerName, m.Name)
 	}
 
 	return target, nil
