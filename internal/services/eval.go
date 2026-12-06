@@ -27,7 +27,7 @@ type repository interface {
 type provider interface {
 	BaseURL() string
 	ListModels(ctx context.Context) ([]ollama.Model, error)
-	Request(ctx context.Context, model, prompt string, options map[string]any) (string, error)
+	Request(ctx context.Context, model, prompt string, options config.OllamaConfig) (string, error)
 }
 
 type promptHelper interface {
@@ -173,7 +173,7 @@ func (s *service) execute(ctx context.Context, data db.GetJobExecutionDataRow) (
 		return "", fmt.Errorf("unsupported provider: %q", data.ProviderName)
 	}
 
-	var options map[string]any
+	var options config.OllamaConfig
 	if err := json.Unmarshal([]byte(data.ModelConfig), &options); err != nil {
 		return "", fmt.Errorf("decode model options: %w", err)
 	}
@@ -305,7 +305,7 @@ func (s *service) createExperiments(
 						return err
 					}
 
-					options, err := json.Marshal(model.Config)
+					options, err := json.Marshal(model.Options)
 					if err != nil {
 						return err
 					}

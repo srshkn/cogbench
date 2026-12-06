@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"cogbench/internal/config"
 	"cogbench/internal/provider"
 )
 
@@ -42,15 +43,31 @@ func (c *ollama) BaseURL() string {
 func (c *ollama) Request(
 	ctx context.Context,
 	model, prompt string,
-	options map[string]any,
+	options config.OllamaConfig,
 ) (string, error) {
 	payload := struct {
-		Model   string         `json:"model"`
-		Prompt  string         `json:"prompt"`
-		Stream  bool           `json:"stream"`
-		Think   bool           `json:"think"`
-		Options map[string]any `json:"options,omitempty"`
-	}{Model: model, Prompt: prompt, Options: options}
+		Model     string         `json:"model"`
+		Prompt    string         `json:"prompt"`
+		Stream    bool           `json:"stream"`
+		System    *string        `json:"system,omitempty"`
+		Format    *string        `json:"format,omitempty"`
+		Think     any            `json:"think,omitempty"`
+		KeepAlive *string        `json:"keep_alive,omitempty"`
+		Options   map[string]any `json:"options,omitempty"`
+	}{Model: model, Prompt: prompt, System: options.System, Format: options.Format,
+		Think: options.Think, KeepAlive: options.KeepAlive, Options: make(map[string]any)}
+	if options.Temperature != nil {
+		payload.Options["temperature"] = *options.Temperature
+	}
+	if options.Seed != nil {
+		payload.Options["seed"] = *options.Seed
+	}
+	if options.NumPredict != nil {
+		payload.Options["num_predict"] = *options.NumPredict
+	}
+	if options.NumCtx != nil {
+		payload.Options["num_ctx"] = *options.NumCtx
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", err
