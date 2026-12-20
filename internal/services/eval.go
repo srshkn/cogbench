@@ -1,7 +1,6 @@
 package services
 
 import (
-	"cogbench/internal/monitoring"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,6 +14,8 @@ import (
 
 	"cogbench/internal/config"
 	"cogbench/internal/generated/db"
+	"cogbench/internal/monitoring"
+	"cogbench/internal/protocol"
 	"cogbench/internal/provider/ollama"
 )
 
@@ -189,15 +190,66 @@ func (s *service) execute(ctx context.Context, data db.GetJobExecutionDataRow, l
 	if err := json.Unmarshal([]byte(data.ModelConfig), &options); err != nil {
 		return "", fmt.Errorf("decode model options: %w", err), nil
 	}
+
+	var scenario protocol.Protocol = protocol.Single{
+		Model:  data.ModelName,
+		Prompt: data.Question,
+	}
+
+	var history []protocol.Response
+	var answer string
+	for {
+		request, err := scenario.Next(history)
+		if err != nil {
+			return "", fmt.Errorf("next protocol request: %w", err), nil
+		}
+		if request == nil {
+			return answer, nil, nil
+		}
+
+		response, requestErr, logErr := s.inference(ctx, data, request, options, logger)
+		if requestErr != nil || logErr != nil {
+			return "", requestErr, logErr
+		}
+
+		answer = response
+		history = append(history, protocol.Response{
+			Model:   request.Model,
+			Content: response,
+		})
+	}
+}
+
+func (s *service) inference(
+	ctx context.Context,
+	data db.GetJobExecutionDataRow,
+	request *protocol.Request,
+	options config.OllamaConfig,
+	logger *monitoring.Logger,
+) (string, error, error) {
 	safeOptions := options
 	safeOptions.System = nil
-	event := map[string]any{"event": "inference.started", "experiment_id": data.ExperimentID, "job_id": data.JobID, "attempt": data.AttemptCount, "model": data.ModelName, "config": safeOptions}
+	event := map[string]any{
+		"event":         "inference.started",
+		"experiment_id": data.ExperimentID,
+		"job_id":        data.JobID,
+		"attempt":       data.AttemptCount,
+		"model":         request.Model,
+		"config":        safeOptions,
+	}
 	if err := logger.Write(event); err != nil {
 		return "", nil, err
 	}
 	started := time.Now()
-	result, requestErr := s.client.Request(ctx, data.ModelName, data.Question, options)
-	event = map[string]any{"event": "inference.completed", "experiment_id": data.ExperimentID, "job_id": data.JobID, "attempt": data.AttemptCount, "model": data.ModelName, "duration_ms": time.Since(started).Milliseconds()}
+	result, requestErr := s.client.Request(ctx, request.Model, request.Prompt, options)
+	event = map[string]any{
+		"event":         "inference.completed",
+		"experiment_id": data.ExperimentID,
+		"job_id":        data.JobID,
+		"attempt":       data.AttemptCount,
+		"model":         request.Model,
+		"duration_ms":   time.Since(started).Milliseconds(),
+	}
 	if result.StatusCode != 0 {
 		event["http_status"] = result.StatusCode
 	}

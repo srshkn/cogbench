@@ -10,7 +10,8 @@ providers:
   - name: ollama
     # url: http://localhost:11434 # eval пока использует адрес по умолчанию
     models:
-      - name: qwen3:0.6b
+      - id: 1
+        name: qwen3:0.6b
         config:
           temperature: 0.2
           seed: 42
@@ -22,10 +23,11 @@ providers:
           keep_alive: "5m"
 
 # -------------------------------------------------------------------------
-# Setting experiment
+# Setting experiment for single protocol
 
 experiments:
-  - name: "bat_and_ball"
+  - name: "single_example"
+    protocol: single
     repeat: 2
 
     modes: ["direct", "cot"] # Options: ["direct", "cot"]
@@ -55,3 +57,24 @@ experiments:
             cheap_item: карандаш
             total_cents: 150
             difference_cents: 100
+
+  - name: "multistage_example"
+    protocol: multistage
+    repeat: 2
+
+    modes: ["direct", "cot"]
+
+    # Setting tasks
+    tasks:
+      - stages:
+          - prompt: >-
+              В городе 15% такси синие и 85% зелёные.
+              У всех такси одинаковая вероятность попасть в аварию. Свидетель назвал машину синей.
+              Он правильно распознаёт каждый цвет в 80% случаев, а в 20% случаев путает его с другим.
+              Какова вероятность, что машина действительно синяя? Дай ответ в процентах.
+
+          - prompt: >-
+              Проверь свой предыдущий ответ на примере 100 таких аварий.
+              Сколько синих и сколько зелёных машин свидетель в среднем назовёт синими?
+              Сравни долю действительно синих среди всех названных синими со своим ответом.
+              Укажи итоговую вероятность в процентах.

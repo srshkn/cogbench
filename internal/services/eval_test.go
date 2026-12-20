@@ -38,11 +38,13 @@ func (r *testRepo) Transaction(ctx context.Context, fn func(*generated.Queries) 
 
 func TestEvalSendsSavedModelConfig(t *testing.T) {
 	var got map[string]any
+	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/tags":
 			w.Write([]byte(`{"models":[{"model":"test"}]}`))
 		case "/api/generate":
+			calls++
 			if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
 				t.Error(err)
 			}
@@ -107,6 +109,17 @@ experiments:
 	count, err := svc.StartEval(context.Background(), &path, nil)
 	if err != nil || count != 1 {
 		t.Fatalf("count %d, error %v", count, err)
+	}
+	server.Close()
+	if calls != 1 {
+		t.Fatalf("generation calls = %d, want 1", calls)
+	}
+	var answer string
+	if err := pool.QueryRow("SELECT raw_response FROM job_results").Scan(&answer); err != nil {
+		t.Fatal(err)
+	}
+	if answer != "answer" {
+		t.Fatalf("saved response = %q, want answer", answer)
 	}
 	want := map[string]any{"model": "test", "prompt": "Ответь кратко: question", "stream": false, "system": "instruction", "format": "json", "think": false, "keep_alive": "5m", "options": map[string]any{"temperature": float64(0), "seed": float64(0), "num_predict": float64(10), "num_ctx": float64(4096)}}
 	if !reflect.DeepEqual(got, want) {
