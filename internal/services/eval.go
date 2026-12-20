@@ -15,6 +15,7 @@ import (
 	"cogbench/internal/config"
 	"cogbench/internal/generated/db"
 	"cogbench/internal/monitoring"
+	"cogbench/internal/prompt"
 	"cogbench/internal/protocol"
 	"cogbench/internal/provider/ollama"
 )
@@ -182,42 +183,100 @@ func (s *service) runExperiment(
 	return nil
 }
 
-func (s *service) execute(ctx context.Context, data db.GetJobExecutionDataRow, logger *monitoring.Logger) (string, error, error) {
+type executionResult struct {
+	raw     string
+	parsed  string
+	display string
+}
+
+func (s *service) execute(ctx context.Context, data db.GetJobExecutionDataRow, logger *monitoring.Logger) (executionResult, error, error) {
 	if data.ProviderName != "ollama" {
-		return "", fmt.Errorf("unsupported provider: %q", data.ProviderName), nil
+		return executionResult{}, fmt.Errorf("unsupported provider: %q", data.ProviderName), nil
 	}
 	var options config.OllamaConfig
-	if err := json.Unmarshal([]byte(data.ModelConfig), &options); err != nil {
-		return "", fmt.Errorf("decode model options: %w", err), nil
-	}
+	var scenario protocol.Protocol
+	var debate protocol.Debate
+	var stages []config.Stage
 
-	var scenario protocol.Protocol = protocol.Single{
-		Model:  data.ModelName,
-		Prompt: data.Question,
+	if data.Mode == "debate" {
+		if err := json.Unmarshal([]byte(data.Variables), &debate); err != nil {
+			return executionResult{}, fmt.Errorf("decode debate: %w", err), nil
+		}
+		scenario = debate
+	} else {
+		if err := json.Unmarshal([]byte(data.ModelConfig), &options); err != nil {
+			return executionResult{}, fmt.Errorf("decode model options: %w", err), nil
+		}
+		// В variables у single хранится объект подстановок, у multistage — массив этапов.
+		if strings.HasPrefix(data.Variables, "[") {
+			if err := json.Unmarshal([]byte(data.Variables), &stages); err != nil {
+				return executionResult{}, fmt.Errorf("decode multistage: %w", err), nil
+			}
+			if len(stages) == 0 {
+				return executionResult{}, fmt.Errorf("empty multistage task"), nil
+			}
+			scenario = protocol.Multistage{
+				Model:       data.ModelName,
+				FirstPrompt: data.Question,
+				Stages:      stages,
+			}
+		} else {
+			scenario = protocol.Single{Model: data.ModelName, Prompt: data.Question}
+		}
 	}
 
 	var history []protocol.Response
-	var answer string
 	for {
 		request, err := scenario.Next(history)
 		if err != nil {
-			return "", fmt.Errorf("next protocol request: %w", err), nil
+			return executionResult{}, fmt.Errorf("next protocol request: %w", err), nil
 		}
 		if request == nil {
-			return answer, nil, nil
+			break
 		}
-
-		response, requestErr, logErr := s.inference(ctx, data, request, options, logger)
+		if data.Mode == "debate" {
+			options = debate.Participants[request.Role].Options
+		}
+		answer, requestErr, logErr := s.inference(ctx, data, request, options, logger)
 		if requestErr != nil || logErr != nil {
-			return "", requestErr, logErr
+			return executionResult{}, requestErr, logErr
 		}
-
-		answer = response
-		history = append(history, protocol.Response{
+		response := protocol.Response{
 			Model:   request.Model,
-			Content: response,
-		})
+			Role:    request.Role,
+			Variant: request.Variant,
+			Prompt:  request.Prompt,
+			Content: answer,
+		}
+		if stages != nil {
+			response.Prompt = stages[len(history)].Prompt
+		}
+		if request.Role == "judge" {
+			verdict := protocol.ParseVerdict(answer)
+			response.Verdict = &verdict
+		}
+		history = append(history, response)
 	}
+	if data.Mode == "debate" {
+		result := debateResult{
+			ID:        debate.ID,
+			Positions: debate.Positions,
+			Swapped:   debate.Swapped,
+			Turns:     history,
+		}
+		saved, err := result.encode()
+		return saved, err, nil
+	}
+	answer := history[len(history)-1].Content
+	result := executionResult{raw: answer, display: answer}
+	if stages != nil {
+		turns, err := json.Marshal(history)
+		if err != nil {
+			return executionResult{}, fmt.Errorf("encode multistage result: %w", err), nil
+		}
+		result.parsed = string(turns)
+	}
+	return result, nil, nil
 }
 
 func (s *service) inference(
@@ -327,6 +386,63 @@ func (s *service) checkModels(ctx context.Context, providers []config.Provider) 
 	return nil
 }
 
+type variant struct {
+	id        int64
+	mode      string
+	question  string
+	variables string
+}
+
+func (s *service) variants(providers []config.Provider, e config.Experiment) ([]variant, error) {
+	if e.Protocol == "debate" {
+		return debateVariants(providers, e)
+	}
+	if e.Protocol == "multistage" {
+		return multistageVariants(e)
+	}
+	var variants []variant
+	for _, task := range e.Tasks {
+		for _, question := range task.Questions {
+			for _, v := range task.Vars {
+				variables, err := json.Marshal(v)
+				if err != nil {
+					return nil, err
+				}
+				for _, mode := range e.Modes {
+					text, err := s.promptHelper.Render(mode, &question.Template, v)
+					if err != nil {
+						return nil, err
+					}
+					variants = append(variants, variant{mode: mode, question: text, variables: string(variables)})
+				}
+			}
+		}
+	}
+	return variants, nil
+}
+
+func multistageVariants(e config.Experiment) ([]variant, error) {
+	var variants []variant
+	for _, task := range e.Tasks {
+		stages, err := json.Marshal(task.Stages)
+		if err != nil {
+			return nil, fmt.Errorf("encode stages: %w", err)
+		}
+		for _, mode := range e.Modes {
+			first, err := prompt.WithMode(mode, task.Stages[0].Prompt)
+			if err != nil {
+				return nil, err
+			}
+			variants = append(variants, variant{
+				mode:      mode,
+				question:  first,
+				variables: string(stages),
+			})
+		}
+	}
+	return variants, nil
+}
+
 func (s *service) createExperiments(
 	ctx context.Context,
 	cfg *config.Config,
@@ -354,44 +470,21 @@ func (s *service) createExperiments(
 
 			ids = append(ids, id)
 
-			// A rendered variant is shared by all experiment models and repetitions.
-			type variant struct {
-				id   int64
-				mode string
+			variants, err := s.variants(cfg.Providers, experiment)
+			if err != nil {
+				return fmt.Errorf("plan experiment %q: %w", experiment.Name, err)
 			}
-
-			var variants []variant
-			for _, task := range experiment.Tasks {
-				for _, question := range task.Questions {
-					for _, v := range task.Vars {
-						for _, mode := range experiment.Modes {
-							text, err := s.promptHelper.Render(mode, &question.Template, v)
-							if err != nil {
-								return err
-							}
-
-							variables, err := json.Marshal(v)
-							if err != nil {
-								return err
-							}
-
-							taskID, err := q.CreateTask(ctx, db.CreateTaskParams{
-								ExperimentID: id,
-								VariantIndex: int64(len(variants)),
-								Question:     text,
-								Variables:    string(variables),
-							})
-							if err != nil {
-								return err
-							}
-
-							variants = append(variants, variant{
-								id:   taskID,
-								mode: mode,
-							})
-						}
-					}
+			for i, v := range variants {
+				taskID, err := q.CreateTask(ctx, db.CreateTaskParams{
+					ExperimentID: id,
+					VariantIndex: int64(i),
+					Question:     v.question,
+					Variables:    v.variables,
+				})
+				if err != nil {
+					return err
 				}
+				variants[i].id = taskID
 			}
 
 			for _, p := range cfg.Providers {
@@ -422,6 +515,10 @@ func (s *service) createExperiments(
 						return err
 					}
 
+					// Спор привязан к судье, участники выбираются внутри протокола.
+					if experiment.Protocol == "debate" && model.ID != experiment.Participants.Judge {
+						continue
+					}
 					for _, v := range variants {
 						for idx := 0; idx < experiment.Repeat; idx++ {
 							err := q.CreateJob(ctx, db.CreateJobParams{
@@ -503,7 +600,7 @@ func (s *service) runJob(
 
 	started := time.Now()
 
-	var response string
+	var response executionResult
 	if executionErr == nil {
 		var logErr error
 		response, executionErr, logErr = s.execute(ctx, data, logger)
@@ -550,8 +647,9 @@ func (s *service) runJob(
 		}
 
 		_, err = q.CreateJobResult(ctx, db.CreateJobResultParams{
-			JobID:       job.ID,
-			RawResponse: response,
+			JobID:          job.ID,
+			RawResponse:    response.raw,
+			ParsedResponse: sql.NullString{String: response.parsed, Valid: response.parsed != ""},
 			LatencyMs: sql.NullInt64{
 				Int64: latency,
 				Valid: true,
@@ -566,7 +664,7 @@ func (s *service) runJob(
 
 	settled = true
 	if onResult != nil {
-		return onResult(data, response)
+		return onResult(data, response.display)
 	}
 
 	return nil

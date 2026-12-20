@@ -33,6 +33,16 @@ func (c *Config) normaliz() {
 		experiment := &c.Experiments[i]
 		experiment.Name = strings.TrimSpace(experiment.Name)
 
+		experiment.Protocol = strings.TrimSpace(experiment.Protocol)
+		if experiment.Protocol == "" {
+			experiment.Protocol = "single"
+		}
+		if experiment.Protocol == "debate" {
+			if experiment.DebateSettings != nil && experiment.Interventions == nil {
+				experiment.Interventions = []string{"none"}
+			}
+			continue
+		}
 		for j := range experiment.Modes {
 			experiment.Modes[j] = strings.TrimSpace(
 				experiment.Modes[j],
@@ -44,7 +54,7 @@ func (c *Config) normaliz() {
 
 			// Задача без vars получает один вариант без подстановок.
 			// Явный vars: [] сохраняем, чтобы валидация сообщила об ошибке.
-			if task.Vars == nil {
+			if experiment.Protocol == "single" && task.Vars == nil {
 				task.Vars = []map[string]string{{}}
 			}
 		}

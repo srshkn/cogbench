@@ -22,6 +22,7 @@ type OllamaConfig struct {
 
 // Model описывает модель и её настройки у выбранного провайдера.
 type Model struct {
+	ID   int    `yaml:"id"`
 	Name string `yaml:"name"`
 	// Config сохраняет исходный узел YAML для разбора с учётом провайдера.
 	Config yaml.Node `yaml:"config"`
@@ -41,19 +42,27 @@ type Question struct {
 	Template string `yaml:"template"`
 }
 
-// Task объединяет формулировки вопросов и наборы переменных.
-// Каждый вопрос сочетается с каждым набором Vars.
-type Task struct {
-	Questions []Question          `yaml:"questions"`
-	Vars      []map[string]string `yaml:"vars"`
+// Stage задаёт один запрос в цепочке multistage.
+type Stage struct {
+	Prompt string `yaml:"prompt" json:"prompt"`
 }
 
-// Experiment задаёт задачи, режимы и число повторов для всех моделей конфигурации.
+// Task описывает задачу выбранного протокола.
+type Task struct {
+	*DebateTask `yaml:",inline"`
+	Stages      []Stage             `yaml:"stages"`
+	Questions   []Question          `yaml:"questions"`
+	Vars        []map[string]string `yaml:"vars"`
+}
+
+// Experiment задаёт протокол, задачи и число повторов.
 type Experiment struct {
-	Name   string   `yaml:"name"`
-	Repeat int      `yaml:"repeat"`
-	Modes  []string `yaml:"modes"`
-	Tasks  []Task   `yaml:"tasks"`
+	Protocol        string `yaml:"protocol"`
+	*DebateSettings `yaml:",inline"`
+	Name            string   `yaml:"name"`
+	Repeat          int      `yaml:"repeat"`
+	Modes           []string `yaml:"modes"`
+	Tasks           []Task   `yaml:"tasks"`
 }
 
 // Config описывает структуру YAML-файла экспериментов.

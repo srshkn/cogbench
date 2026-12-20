@@ -7,11 +7,17 @@ type Protocol interface {
 }
 
 type Request struct {
-	Model  string
-	Prompt string
+	Model   string `json:"model"`
+	Role    string `json:"role"`
+	Variant string `json:"variant"`
+	Prompt  string `json:"prompt"`
 }
 
 type Response struct {
-	Model   string
-	Content string
+	Model   string   `json:"model"`
+	Role    string   `json:"role"`
+	Variant string   `json:"variant"`
+	Prompt  string   `json:"prompt"`
+	Content string   `json:"answer"`
+	Verdict *Verdict `json:"verdict,omitempty"`
 }

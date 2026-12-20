@@ -35,7 +35,9 @@ Keep changes simple and within scope. Validate at system boundaries, preserve es
 
 Code is the source of truth; `docs/CONFIGURATION.md` is partly outdated. Verify behavior before relying on documentation.
 
-- Configuration accepts schema `0.0`, provider `ollama`, and modes `direct` and `cot`; `debate` is not implemented. `repeat` is required and positive; omitted `vars` gives one empty set, while `vars: []` is invalid.
+- Configuration accepts schema `0.0`, provider `ollama`, and protocols `single` (default), `multistage` and `debate`. Both `single` and `multistage` use modes `direct` and `cot`. `repeat` is required and positive; for single, omitted `vars` gives one empty set, while `vars: []` is invalid.
+- For `multistage` see `example.yml`. One job runs one nonempty list of stages. Apply the mode only to the first prompt and include all prior original prompts and answers once per subsequent request. Store stages as a JSON array in `tasks.variables` (single uses an object), all turns in `parsed_response` and the final answer in `raw_response`.
+- For `debate` see `debate.yml` and `internal/protocol`. One job is one debate linked to the judge. Reuse the control transcript for the additional judge verdict and exclude the first verdict from the second request. Save all turns in `parsed_response`.
 - The provider address field is `url`, but `eval` currently ignores it and uses the default client address; only `run` has `--host`.
 - Supported Ollama configuration fields are limited by `OllamaConfig`.
 - Prompt variable values containing `{{` can trigger a syntax error. Job recovery and retry queries exist but are not wired into the service; quality and token metrics are not populated.
