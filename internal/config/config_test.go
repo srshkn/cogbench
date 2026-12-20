@@ -41,3 +41,26 @@ func TestOllamaConfigValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestMultistageConfig(t *testing.T) {
+	path := "../../example.yml"
+	cfg, err := New(&path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &cfg.Experiments[1].Tasks[0]
+	if len(task.Stages) != 2 {
+		t.Fatalf("got %d stages", len(task.Stages))
+	}
+	for _, invalid := range []Task{
+		{},
+		{Stages: []Stage{{Prompt: "start"}, {Prompt: " "}}},
+		{Stages: task.Stages, Vars: []map[string]string{}},
+		{Stages: task.Stages, Questions: []Question{{Template: "question"}}},
+	} {
+		*task = invalid
+		if err := cfg.validat(); err == nil {
+			t.Errorf("accepted invalid task %+v", invalid)
+		}
+	}
+}

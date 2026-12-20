@@ -42,7 +42,7 @@ func newEvalCmd(
 
 			_, err = fmt.Fprintf(
 				cmd.OutOrStdout(),
-				"\nCompleted: %d requests\n",
+				"\nCompleted: %d jobs\n",
 				total,
 			)
 

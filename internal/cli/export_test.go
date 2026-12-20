@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/csv"
@@ -29,7 +30,7 @@ func TestExportExperiments(t *testing.T) {
 	}
 	repo := db.New(pool)
 	path := filepath.Join(t.TempDir(), "experiments.csv")
-	count, err := exportExperiments(context.Background(), repo, path)
+	count, _, err := exportExperiments(context.Background(), repo, path)
 	if err != nil || count != 0 {
 		t.Fatalf("empty export: count=%d err=%v", count, err)
 	}
@@ -55,7 +56,7 @@ INSERT INTO job_results (job_id, raw_response, latency_ms) VALUES (1, 'answer', 
 	if _, err := pool.Exec(fixture); err != nil {
 		t.Fatal(err)
 	}
-	count, err = exportExperiments(context.Background(), repo, path)
+	count, _, err = exportExperiments(context.Background(), repo, path)
 	if err != nil || count != 2 {
 		t.Fatalf("export: count=%d err=%v", count, err)
 	}
@@ -86,8 +87,9 @@ INSERT INTO job_results (job_id, raw_response, latency_ms) VALUES (1, 'answer', 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := exportExperiments(context.Background(), repo, path); err == nil {
-		t.Fatal("expected existing file error")
+	_, nextPath, err := exportExperiments(context.Background(), repo, path)
+	if err != nil || nextPath != filepath.Join(filepath.Dir(path), "experiments_1.csv") {
+		t.Fatalf("numbered export: path=%q err=%v", nextPath, err)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil {
@@ -124,11 +126,80 @@ func TestExportRemovesIncompleteFileOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	path := filepath.Join(t.TempDir(), "experiments.csv")
-	_, err := exportExperiments(ctx, cancellingExportRepository{cancel: cancel}, path)
+	_, _, err := exportExperiments(ctx, cancellingExportRepository{cancel: cancel}, path)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation, got %v", err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("incomplete export exists or cannot be checked: %v", err)
+	}
+}
+
+type emptyExportRepository struct{}
+
+func (emptyExportRepository) ListExperimentExport(context.Context) ([]db.ListExperimentExportRow, error) {
+	return nil, nil
+}
+
+func TestExportCommandNames(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.csv")
+	for i, args := range [][]string{{"--name", path}, {"-n", path}, {"-n", path}} {
+		cmd := newExportCmd(emptyExportRepository{})
+		var output bytes.Buffer
+		cmd.SetOut(&output)
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		suffix := []string{"", "_1", "_2"}[i]
+		candidate := filepath.Join(dir, "report"+suffix+".csv")
+		if !strings.Contains(output.String(), candidate+"\n") {
+			t.Fatalf("unexpected output: %s", output.String())
+		}
+	}
+	for _, suffix := range []string{"", "_1", "_2"} {
+		if _, err := os.Stat(filepath.Join(dir, "report"+suffix+".csv")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestExportCommandDefaultName(t *testing.T) {
+	originalDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(originalDir); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, name := range []string{"experiments.csv", "experiments_1.csv"} {
+		cmd := newExportCmd(emptyExportRepository{})
+		var output bytes.Buffer
+		cmd.SetOut(&output)
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(output.String(), name+"\n") {
+			t.Fatalf("unexpected output: %s", output.String())
+		}
+		if _, err := os.Stat(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestExportRejectsUnsupportedExtension(t *testing.T) {
+	for _, name := range []string{"report", "report.txt", "report.CSV", ""} {
+		cmd := newExportCmd(emptyExportRepository{})
+		cmd.SetArgs([]string{"--name", name})
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), ".csv") {
+			t.Errorf("name %q: expected extension error, got %v", name, err)
+		}
 	}
 }

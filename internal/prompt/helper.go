@@ -30,98 +30,52 @@ func (h *helper) Render(
 	question *string,
 	vars map[string]string,
 ) (string, error) {
-	var err error
-	var prompt string
+	text, err := RenderTemplate(*question, vars)
+	if err != nil {
+		return "", err
+	}
+	return WithMode(mode, text)
+}
 
+// WithMode добавляет инструкцию режима к готовому тексту.
+func WithMode(mode, text string) (string, error) {
+	var prefix string
 	switch Mode(mode) {
 	case Direct:
-		prompt, err = h.renderDirect(question, vars)
-		if err != nil {
-			return prompt, err
-		}
-
+		prefix = prefixDirectPrompt
 	case CoT:
-		prompt, err = h.renderCoT(question, vars)
-		if err != nil {
-			return prompt, err
-		}
-
-	// TODO(№3): Добавить создания промта для режима дебатов.
-
-	//case Debate:
-	//
-
+		prefix = prefixCoTPrompt
 	default:
 		return "", fmt.Errorf("unsupported prompt mode: %q", mode)
 	}
+	return prefix + text, nil
+}
+
+// RenderTemplate подставляет переменные без добавления инструкции режима.
+func RenderTemplate(question string, vars map[string]string) (string, error) {
+	var missing string
+
+	prompt := variablePattern.ReplaceAllStringFunc(
+		question,
+		func(match string) string {
+			key := strings.TrimSpace(
+				strings.TrimSuffix(strings.TrimPrefix(match, "{{"), "}}"),
+			)
+			value, ok := vars[key]
+			if !ok {
+				missing = key
+				return match
+			}
+			return value
+		},
+	)
+
+	if missing != "" {
+		return "", fmt.Errorf("missing variable: %s", missing)
+	}
+	if strings.Contains(prompt, "{{") {
+		return "", fmt.Errorf("unsupported prompt template syntax")
+	}
 
 	return prompt, nil
-}
-
-// TODO(№2): Проверять синтаксис исходного шаблона до подстановки,
-// чтобы "{{" в значениях переменных не вызывали ошибку.
-
-func (h *helper) renderDirect(
-	question *string,
-	vars map[string]string,
-) (string, error) {
-	var missing string
-
-	prompt := variablePattern.ReplaceAllStringFunc(
-		*question,
-		func(match string) string {
-			key := strings.TrimSpace(
-				strings.TrimSuffix(strings.TrimPrefix(match, "{{"), "}}"),
-			)
-			value, ok := vars[key]
-			if !ok {
-				missing = key
-				return match
-			}
-			return value
-		},
-	)
-
-	if missing != "" {
-		return "", fmt.Errorf("missing variable: %s", missing)
-	}
-	if strings.Contains(prompt, "{{") {
-		return "", fmt.Errorf("unsupported prompt template syntax")
-	}
-
-	return prefixDirectPrompt + prompt, nil
-}
-
-// TODO(№4): Проверять синтаксис исходного шаблона до подстановки,
-// чтобы "{{" в значениях переменных не вызывали ошибку.
-
-func (h *helper) renderCoT(
-	question *string,
-	vars map[string]string,
-) (string, error) {
-	var missing string
-
-	prompt := variablePattern.ReplaceAllStringFunc(
-		*question,
-		func(match string) string {
-			key := strings.TrimSpace(
-				strings.TrimSuffix(strings.TrimPrefix(match, "{{"), "}}"),
-			)
-			value, ok := vars[key]
-			if !ok {
-				missing = key
-				return match
-			}
-			return value
-		},
-	)
-
-	if missing != "" {
-		return "", fmt.Errorf("missing variable: %s", missing)
-	}
-	if strings.Contains(prompt, "{{") {
-		return "", fmt.Errorf("unsupported prompt template syntax")
-	}
-
-	return prefixCoTPrompt + prompt, nil
 }
