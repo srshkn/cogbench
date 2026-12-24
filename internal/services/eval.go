@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"strings"
 	"sync"
@@ -14,13 +13,16 @@ import (
 
 	"cogbench/internal/config"
 	"cogbench/internal/generated/db"
-	"cogbench/internal/monitoring"
 	"cogbench/internal/prompt"
 	"cogbench/internal/protocol"
 	"cogbench/internal/provider/ollama"
 )
 
-type workers interface {
+type logger interface {
+	Write(event map[string]any) error
+}
+
+type Workers interface {
 	Run(ctx context.Context, handler func(ctx context.Context) error) error
 }
 
@@ -29,13 +31,13 @@ type repository interface {
 	Transaction(ctx context.Context, fn func(q *db.Queries) error) error
 }
 
-type provider interface {
+type Provider interface {
 	BaseURL() string
 	ListModels(ctx context.Context) ([]ollama.Model, error)
 	Request(ctx context.Context, model, prompt string, options config.OllamaConfig) (ollama.Result, error)
 }
 
-type promptHelper interface {
+type PromptHelper interface {
 	Render(mode string, question *string, vars map[string]string) (string, error)
 }
 
@@ -48,26 +50,26 @@ type Result struct {
 }
 
 type service struct {
-	promptHelper promptHelper
-	client       provider
+	promptHelper PromptHelper
+	client       Provider
 	repo         repository
-	worker       workers
-	openLog      func() (io.WriteCloser, error)
+	worker       Workers
+	log          logger
 }
 
 func NewEval(
 	repo repository,
-	client provider,
-	ph promptHelper,
-	workers workers,
-	openLog func() (io.WriteCloser, error),
+	client Provider,
+	ph PromptHelper,
+	workers Workers,
+	log logger,
 ) (*service, error) {
 	return &service{
 		promptHelper: ph,
 		client:       client,
 		repo:         repo,
 		worker:       workers,
-		openLog:      openLog,
+		log:          log,
 	}, nil
 }
 
@@ -76,13 +78,6 @@ func (s *service) StartEval(
 	configPath *string,
 	onResult func(Result) error,
 ) (int, error) {
-
-	logFile, err := s.openLog()
-	if err != nil {
-		return 0, fmt.Errorf("initialize monitoring: %w", err)
-	}
-	defer logFile.Close()
-	logger := monitoring.New(logFile)
 	cfg, err := config.New(configPath)
 	if err != nil {
 		return 0, fmt.Errorf("load eval config: %w", err)
@@ -120,7 +115,7 @@ func (s *service) StartEval(
 
 	for _, id := range ids {
 
-		if err := s.runExperiment(ctx, id, onSaved, logger); err != nil {
+		if err := s.runExperiment(ctx, id, onSaved, s.log); err != nil {
 			return total, err
 		}
 	}
@@ -132,7 +127,7 @@ func (s *service) runExperiment(
 	ctx context.Context,
 	id int64,
 	onResult func(db.GetJobExecutionDataRow, string) error,
-	logger *monitoring.Logger,
+	logger logger,
 ) (err error) {
 	rows, err := s.repo.StartExperiment(ctx, id)
 	if err != nil {
@@ -189,7 +184,7 @@ type executionResult struct {
 	display string
 }
 
-func (s *service) execute(ctx context.Context, data db.GetJobExecutionDataRow, logger *monitoring.Logger) (executionResult, error, error) {
+func (s *service) execute(ctx context.Context, data db.GetJobExecutionDataRow, logger logger) (executionResult, error, error) {
 	if data.ProviderName != "ollama" {
 		return executionResult{}, fmt.Errorf("unsupported provider: %q", data.ProviderName), nil
 	}
@@ -284,7 +279,7 @@ func (s *service) inference(
 	data db.GetJobExecutionDataRow,
 	request *protocol.Request,
 	options config.OllamaConfig,
-	logger *monitoring.Logger,
+	logger logger,
 ) (string, error, error) {
 	safeOptions := options
 	safeOptions.System = nil
@@ -550,7 +545,7 @@ func (s *service) work(
 	ctx context.Context,
 	experimentID int64,
 	onResult func(db.GetJobExecutionDataRow, string) error,
-	logger *monitoring.Logger,
+	logger logger,
 ) error {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -576,7 +571,7 @@ func (s *service) runJob(
 	ctx context.Context,
 	job db.Job,
 	onResult func(db.GetJobExecutionDataRow, string) error,
-	logger *monitoring.Logger,
+	logger logger,
 ) (err error) {
 	// A cancelled context cannot be used to release a claimed job. Also release it
 	// after storage failures so it can be recovered instead of remaining running.

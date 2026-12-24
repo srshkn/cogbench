@@ -14,12 +14,12 @@ import (
 	"cogbench/internal/provider"
 )
 
-type ollama struct {
+type Ollama struct {
 	baseURL string
 	client  *http.Client
 }
 
-func NewClient(url *string) *ollama {
+func NewClient(url *string) *Ollama {
 	var baseURL string
 	if url != nil {
 		baseURL = *url
@@ -27,7 +27,7 @@ func NewClient(url *string) *ollama {
 		baseURL = provider.BaseAddresse[provider.Ollama]
 	}
 
-	return &ollama{
+	return &Ollama{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		client: &http.Client{
 			Timeout: 5 * time.Minute,
@@ -36,7 +36,7 @@ func NewClient(url *string) *ollama {
 }
 
 // BaseURL returns the address used for Ollama requests.
-func (c *ollama) BaseURL() string {
+func (c *Ollama) BaseURL() string {
 	return c.baseURL
 }
 
@@ -52,7 +52,7 @@ type Result struct {
 	StatusCode         int    `json:"-"`
 }
 
-func (c *ollama) Request(
+func (c *Ollama) Request(
 	ctx context.Context,
 	model, prompt string,
 	options config.OllamaConfig,
@@ -106,7 +106,7 @@ func (c *ollama) Request(
 	return result, nil
 }
 
-func (o *ollama) ListModels(
+func (o *Ollama) ListModels(
 	ctx context.Context,
 ) ([]Model, error) {
 	req, err := http.NewRequestWithContext(

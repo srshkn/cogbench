@@ -19,13 +19,13 @@ const (
 
 var variablePattern = regexp.MustCompile(`\{\{\s*(\w+)\s*\}\}`)
 
-type helper struct{}
+type Helper struct{}
 
-func NewHelper() *helper {
-	return &helper{}
+func NewHelper() *Helper {
+	return &Helper{}
 }
 
-func (h *helper) Render(
+func (h *Helper) Render(
 	mode string,
 	question *string,
 	vars map[string]string,

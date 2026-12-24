@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	generated "cogbench/internal/generated/db"
+	"cogbench/internal/monitoring"
 	"cogbench/internal/prompt"
 	"cogbench/internal/protocol"
 	"cogbench/internal/provider/ollama"
@@ -128,7 +129,8 @@ func newTestEval(t *testing.T, url string) (*service, *sql.DB) {
 		t.Fatal(err)
 	}
 	client := ollama.NewClient(&url)
-	svc, err := NewEval(repo, client, prompt.NewHelper(), worker, func() (io.WriteCloser, error) { return os.Create(filepath.Join(t.TempDir(), "events.jsonl")) })
+	logger := monitoring.New(io.Discard)
+	svc, err := NewEval(repo, client, prompt.NewHelper(), worker, logger)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,8 +10,6 @@ import (
 	"syscall"
 
 	"cogbench/internal/app"
-	"cogbench/internal/storage/db"
-	"cogbench/internal/workers"
 )
 
 // maxProcs limits the number of OS threads executing Go code simultaneously.
@@ -33,32 +31,18 @@ func run() int {
 	defer stop()
 
 	// -------------------------------------------------------------------------
-	// Database Manager
+	// New App
 
-	dbManager, err := db.NewManager()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "")
-		return 1
+	app, num := app.New()
+	if num == 1 {
+		return num
 	}
-
-	// -------------------------------------------------------------------------
-	// Worker pool
-
-	workerPool, err := workers.NewPool(4)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "")
-		return 1
-	}
-
-	// -------------------------------------------------------------------------
-	// App
-
-	cli := app.New(dbManager, workerPool)
+	defer app.Close()
 
 	// -------------------------------------------------------------------------
 	// Run
 
-	if err := cli.Run(ctx); err != nil {
+	if err := app.Run(ctx); err != nil {
 		if errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "Execution stopped")
 			return 130
